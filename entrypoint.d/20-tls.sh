@@ -1,6 +1,6 @@
 #!/bin/sh
-# Sourced by fixconfig-and-run.sh. Builds TLS files from environment variables so
-# that no certificates need to be mounted or baked into the image.
+# Builds TLS files from environment variables so that no certificates need to be
+# mounted or baked into the image.
 #
 #   SERVER_TLS_CA_PEM / SERVER_TLS_CA_URL / SERVER_TLS_CA_SHA256
 #       CAs used to verify the backend database server (server_tls_ca_file).
@@ -10,10 +10,11 @@
 #   CLIENT_TLS_CA_PEM / CLIENT_TLS_CA_URL / CLIENT_TLS_CA_SHA256
 #       CAs used to verify client certificates (client_tls_ca_file).
 #
-# tls_install appends the resulting options to the overrides file it is given;
-# tls_warn reports likely misconfiguration once pgbouncer.ini has been written.
-# Any problem aborts startup rather than running with a different trust setup
-# from the one that was asked for.
+# The resulting options are appended to $ENTRYPOINT_OVERRIDES. This script runs
+# after 10-env-options.sh so that it can see the sslmode settings that script
+# collected when deciding whether to warn. Any problem aborts startup rather than
+# running with a different trust setup from the one that was asked for.
+set -e
 
 SERVER_CA_FILE="/etc/pgbouncer/server-ca.pem"
 CLIENT_CERT_FILE="/etc/pgbouncer/client.crt"
@@ -21,7 +22,7 @@ CLIENT_KEY_FILE="/etc/pgbouncer/client.key"
 CLIENT_CA_FILE="/etc/pgbouncer/client-ca.pem"
 
 fail() {
-    echo "fixconfig: $*" >&2
+    echo "tls: $*" >&2
     exit 1
 }
 
@@ -41,9 +42,15 @@ check_no_file_option() {
     [ -z "$explicit" ] || fail "$1 conflicts with $2; set only one"
 }
 
-# True if the [pgbouncer] file currently sets $1 to one of the modes in $2.
-ini_option_is() {
-    grep -Eqi "^[[:space:]]*$1[[:space:]]*=[[:space:]]*($2)[[:space:]]*\$" "$PGBOUNCER_INI"
+# True if option $1 will end up set to one of the modes in $2: the last value in
+# the overrides file wins, otherwise whatever pgbouncer.ini already has.
+option_is() {
+    value=$(grep "^$1=" "$ENTRYPOINT_OVERRIDES" | tail -n 1 | cut -d = -f 2-) || true
+    if [ -z "$value" ]; then
+        value=$(grep -Ei "^[[:space:]]*$1[[:space:]]*=" "$ENTRYPOINT_INI" | tail -n 1 |
+            sed 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//') || true
+    fi
+    printf '%s\n' "$value" | grep -Eqi "^($2)\$"
 }
 
 # Assemble a CA bundle from <PREFIX>_TLS_CA_PEM (inline PEM, may hold several
@@ -128,9 +135,9 @@ install_client_keypair() {
 }
 
 # Install whatever is configured and append the matching options to the
-# overrides file given as $1.
+# overrides file.
 tls_install() {
-    tls_overrides=$1
+    tls_overrides=$ENTRYPOINT_OVERRIDES
 
     if [ -n "${SERVER_TLS_CA_PEM:-}" ] || [ -n "${SERVER_TLS_CA_URL:-}" ]; then
         check_no_file_option PGBOUNCER_SERVER_TLS_CA_FILE "SERVER_TLS_CA_PEM / SERVER_TLS_CA_URL"
@@ -157,17 +164,20 @@ tls_install() {
 }
 
 # Warn when a CA or certificate is installed but sslmode means it isn't used to
-# protect or verify anything. Reads the final pgbouncer.ini.
+# protect or verify anything.
 tls_warn() {
-    if [ -n "$server_ca_configured" ] && ! ini_option_is server_tls_sslmode 'verify-ca|verify-full'; then
-        echo "fixconfig: warning: a server CA is installed but server_tls_sslmode is not verify-ca/verify-full, so the server certificate is not being verified" >&2
+    if [ -n "$server_ca_configured" ] && ! option_is server_tls_sslmode 'verify-ca|verify-full'; then
+        echo "tls: warning: a server CA is installed but server_tls_sslmode is not verify-ca/verify-full, so the server certificate is not being verified" >&2
     fi
 
-    if [ -n "$client_keypair_configured" ] && ! ini_option_is client_tls_sslmode 'require|verify-ca|verify-full'; then
-        echo "fixconfig: warning: a client TLS certificate is installed but client_tls_sslmode is not require/verify-ca/verify-full, so clients are not required to use TLS" >&2
+    if [ -n "$client_keypair_configured" ] && ! option_is client_tls_sslmode 'require|verify-ca|verify-full'; then
+        echo "tls: warning: a client TLS certificate is installed but client_tls_sslmode is not require/verify-ca/verify-full, so clients are not required to use TLS" >&2
     fi
 
-    if [ -n "$client_ca_configured" ] && ! ini_option_is client_tls_sslmode 'verify-ca|verify-full'; then
-        echo "fixconfig: warning: a client CA is installed but client_tls_sslmode is not verify-ca/verify-full, so client certificates are not being verified" >&2
+    if [ -n "$client_ca_configured" ] && ! option_is client_tls_sslmode 'verify-ca|verify-full'; then
+        echo "tls: warning: a client CA is installed but client_tls_sslmode is not verify-ca/verify-full, so client certificates are not being verified" >&2
     fi
 }
+
+tls_install
+tls_warn

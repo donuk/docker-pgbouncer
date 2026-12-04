@@ -22,8 +22,8 @@ jobs:
       image_name: donuk/pgbouncer
       test_script: |
         sh -n /entrypoint-wrapper.sh
-        sh -n /fixconfig-and-run.sh
-        sh -n /tls-setup.sh
+        sh -n /run-entrypoint-d.sh
+        for f in /entrypoint.d/*.sh; do sh -n "$f"; done
         /usr/bin/pgbouncer --version
     secrets:
       dockerhub_username: ${{ secrets.DOCKERHUB_USERNAME }}

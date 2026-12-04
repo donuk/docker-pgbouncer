@@ -147,15 +147,29 @@ Per-database settings such as `pool_size` live in the `[databases]` section, whi
 
 ## How it Works
 
-On startup, the image:
+On startup the image runs the upstream entrypoint, then `/run-entrypoint-d.sh`, which runs each executable `/entrypoint.d/*.sh` script in name order and finally starts PgBouncer. The built-in steps are:
 
-1. Collects `LISTEN_ADDR`, `LISTEN_PORT` and every `PGBOUNCER_<OPTION>` variable. Option names are lower-cased.
-2. Reads your `/etc/pgbouncer/pgbouncer.ini`.
-3. Removes any existing definition of those options from the `[pgbouncer]` section.
-4. Inserts the new values directly under `[pgbouncer]`, adding the section if it is missing.
-5. Starts PgBouncer as normal.
+| Script | What it does |
+|---|---|
+| `10-env-options.sh` | Collects `LISTEN_ADDR`, `LISTEN_PORT` and every `PGBOUNCER_<OPTION>` variable. Option names are lower-cased. |
+| `20-tls.sh` | Builds the CA bundles and client certificate and key from the `*_TLS_*` variables, sets the matching `*_tls_*_file` options, and logs warnings about likely misconfiguration. |
+| `90-apply-overrides.sh` | Removes any existing definition of the collected options from the `[pgbouncer]` section of `/etc/pgbouncer/pgbouncer.ini` and inserts the new values directly under it, adding the section if it is missing. |
+| `99-print-config.sh` | Prints the resulting configuration, without blank lines and comments. |
 
-The TLS handling (building CA bundles, installing the client certificate and key, and the warnings) lives in `tls-setup.sh`, which `fixconfig-and-run.sh` sources. It runs before step 2, so the `server_tls_*` and `client_tls_*` file options it sets are written into `pgbouncer.ini` along with everything else.
+A script that exits non-zero aborts startup.
+
+### Adding your own steps
+
+Scripts configure PgBouncer by appending `option=value` lines to the file named by `$ENTRYPOINT_OVERRIDES`. If an option appears more than once, the last line wins, so a script numbered after `10-env-options.sh` overrides the environment variables for the options it sets. The path of the configuration file is in `$ENTRYPOINT_INI`. Scripts must have the executable bit set; non-executable `*.sh` files are skipped with a notice.
+
+To add a step, copy a script into `/entrypoint.d/` in a derived image, choosing a number that puts it where you need it (anything below `90` runs before the overrides are applied):
+
+```dockerfile
+FROM donuk/pgbouncer
+COPY --chmod=755 15-my-step.sh /entrypoint.d/15-my-step.sh
+```
+
+`ENTRYPOINT_*` is used for these variables because `PGBOUNCER_*` is reserved for `pgbouncer.ini` options.
 
 All other configuration remains unchanged, so you can continue to mount your own `pgbouncer.ini` and other files as needed. The file is rewritten in place, so mount it so that it is writable and replaceable (for example, mount a directory rather than a single file).
 
