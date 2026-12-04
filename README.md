@@ -147,7 +147,7 @@ Per-database settings such as `pool_size` live in the `[databases]` section, whi
 
 ## How it Works
 
-On startup the image runs the upstream entrypoint, then `/run-entrypoint-d.sh`, which runs each executable `/entrypoint.d/*.sh` script in name order and finally starts PgBouncer. The built-in steps are:
+On startup `/entrypoint-wrapper.sh` runs the upstream entrypoint, then each executable `/entrypoint.d/*.sh` script in name order, and finally starts PgBouncer. The upstream entrypoint has to go first because it rewrites `auth_type` from `AUTH_TYPE`, which would discard `PGBOUNCER_AUTH_TYPE`. The built-in steps are:
 
 | Script | What it does |
 |---|---|
