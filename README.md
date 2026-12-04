@@ -179,4 +179,4 @@ All other configuration remains unchanged, so you can continue to mount your own
 
 ## License
 
-MIT or same as upstream image.
+The scripts and documentation in this repository are released under the [MIT License](LICENSE). The image also contains software from `percona/percona-pgbouncer`, which remains under its own licenses (see `/licenses` in the image).
