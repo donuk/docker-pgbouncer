@@ -68,6 +68,51 @@ Notes:
 - With `verify-full`, the host in `[databases]` must match the certificate, so use the RDS endpoint name rather than an IP address or a custom CNAME.
 - The download needs outbound access to the URL when the container starts.
 
+## TLS for incoming client connections
+
+The certificate PgBouncer presents to clients, and the CAs it uses to verify client certificates, can also be supplied through the environment, so no files need to be mounted.
+
+| Variable | Meaning |
+|---|---|
+| `CLIENT_TLS_CERT_PEM` | PgBouncer's own certificate (`client_tls_cert_file`). May include intermediates after the leaf. |
+| `CLIENT_TLS_KEY_PEM` | Its private key (`client_tls_key_file`). Must be unencrypted and must match the certificate. |
+| `CLIENT_TLS_CA_PEM` / `CLIENT_TLS_CA_URL` / `CLIENT_TLS_CA_SHA256` | CAs used to verify client certificates (`client_tls_ca_file`). Same format and rules as the `SERVER_TLS_CA_*` variables above. |
+
+The certificate and key must be given together. Files are written to `/etc/pgbouncer/` (the key with mode `600`) and the matching `client_tls_*` options are set automatically. You still choose the mode with `PGBOUNCER_CLIENT_TLS_SSLMODE`.
+
+TLS only, clients verify PgBouncer:
+
+```sh
+docker run \
+  -e "CLIENT_TLS_CERT_PEM=$(cat pgbouncer.crt)" \
+  -e "CLIENT_TLS_KEY_PEM=$(cat pgbouncer.key)" \
+  -e PGBOUNCER_CLIENT_TLS_SSLMODE=require \
+  donuk/pgbouncer
+```
+
+Mutual TLS, where clients must also present a certificate whose CN is their database user:
+
+```sh
+docker run \
+  -e "CLIENT_TLS_CERT_PEM=$(cat pgbouncer.crt)" \
+  -e "CLIENT_TLS_KEY_PEM=$(cat pgbouncer.key)" \
+  -e "CLIENT_TLS_CA_PEM=$(cat clients-ca.pem)" \
+  -e PGBOUNCER_CLIENT_TLS_SSLMODE=verify-full \
+  -e PGBOUNCER_AUTH_TYPE=cert \
+  -e AUTH_TYPE=plain \
+  donuk/pgbouncer
+```
+
+Here `AUTH_TYPE=plain` is the upstream image's setting for how PgBouncer stores the password it uses to log in to the backend, and `PGBOUNCER_AUTH_TYPE=cert` overrides how clients authenticate to PgBouncer.
+
+Notes:
+
+- The container refuses to start if the key doesn't match the certificate, a PEM value can't be parsed, or the key is passphrase-protected.
+- Setting `PGBOUNCER_CLIENT_TLS_CERT_FILE`, `PGBOUNCER_CLIENT_TLS_KEY_FILE` or `PGBOUNCER_CLIENT_TLS_CA_FILE` together with the matching variable is an error.
+- A warning is logged if a certificate is installed but `client_tls_sslmode` doesn't require TLS, or if a client CA is installed but `client_tls_sslmode` isn't `verify-ca` or `verify-full`.
+- The private key is visible to anyone who can run `docker inspect` on the container, so prefer your orchestrator's secret handling for passing it.
+- Values are read once at startup, so changing a certificate needs a container restart.
+
 ## Reducing load on the backend server
 
 Postgres memory use is driven mainly by the number of server connections, so the useful options are those that cap or recycle them:
@@ -109,6 +154,8 @@ On startup, the image:
 3. Removes any existing definition of those options from the `[pgbouncer]` section.
 4. Inserts the new values directly under `[pgbouncer]`, adding the section if it is missing.
 5. Starts PgBouncer as normal.
+
+The TLS handling (building CA bundles, installing the client certificate and key, and the warnings) lives in `tls-setup.sh`, which `fixconfig-and-run.sh` sources. It runs before step 2, so the `server_tls_*` and `client_tls_*` file options it sets are written into `pgbouncer.ini` along with everything else.
 
 All other configuration remains unchanged, so you can continue to mount your own `pgbouncer.ini` and other files as needed. The file is rewritten in place, so mount it so that it is writable and replaceable (for example, mount a directory rather than a single file).
 

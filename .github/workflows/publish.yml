@@ -23,6 +23,7 @@ jobs:
       test_script: |
         sh -n /entrypoint-wrapper.sh
         sh -n /fixconfig-and-run.sh
+        sh -n /tls-setup.sh
         /usr/bin/pgbouncer --version
     secrets:
       dockerhub_username: ${{ secrets.DOCKERHUB_USERNAME }}
