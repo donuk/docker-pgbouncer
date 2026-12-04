@@ -31,6 +31,43 @@ The names `PGBOUNCER_PORT`, `PGBOUNCER_PORT_*`, `PGBOUNCER_SERVICE_HOST` and `PG
 
 The upstream image's own `AUTH_TYPE` variable still works. `PGBOUNCER_AUTH_TYPE` overrides it if both are set.
 
+## TLS to the backend (e.g. RDS)
+
+PgBouncer verifies the backend's certificate against `server_tls_ca_file`, which defaults to the system CA bundle. That bundle does not include the RDS CAs, so to use `verify-full` against RDS you need to supply them. This image can build the CA bundle at startup from inline PEM and/or pinned downloads, so nothing has to be baked into the image or mounted.
+
+| Variable | Meaning |
+|---|---|
+| `SERVER_TLS_CA_PEM` | One or more PEM certificates, inline. A literal `\n` is accepted in place of newlines for env sources that can't hold them. |
+| `SERVER_TLS_CA_URL` | One or more whitespace-separated URLs to download PEM bundles from. |
+| `SERVER_TLS_CA_SHA256` | Required with `SERVER_TLS_CA_URL`: the SHA-256 of each downloaded file, in the same order as the URLs. |
+
+The sources are concatenated into `/etc/pgbouncer/server-ca.pem`, and `server_tls_ca_file` is pointed at it. Because this file replaces the system bundle, only the CAs you list are trusted for backend connections.
+
+```sh
+docker run \
+  -e SERVER_TLS_CA_URL=https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem \
+  -e SERVER_TLS_CA_SHA256=<sha256 of that file> \
+  -e PGBOUNCER_SERVER_TLS_SSLMODE=verify-full \
+  donuk/pgbouncer
+```
+
+Several sources can be combined:
+
+```sh
+-e SERVER_TLS_CA_URL="https://example.com/a.pem https://example.com/b.pem" \
+-e SERVER_TLS_CA_SHA256="<sha256 of a.pem> <sha256 of b.pem>" \
+-e SERVER_TLS_CA_PEM="$(cat my-private-ca.pem)"
+```
+
+Notes:
+
+- The container refuses to start if a checksum is missing or does not match, a download fails, or no valid certificate is found. There is no option to skip verification.
+- AWS republishes the RDS bundle from time to time, which changes its checksum. Calculate it yourself with `curl -s <url> | sha256sum` and update `SERVER_TLS_CA_SHA256` when you choose to accept a new bundle.
+- These variables don't use the `PGBOUNCER_` prefix, so they aren't written into `pgbouncer.ini`. Setting `PGBOUNCER_SERVER_TLS_CA_FILE` together with them is an error.
+- A warning is logged if a CA is configured but `server_tls_sslmode` isn't `verify-ca` or `verify-full`. Set it with `PGBOUNCER_SERVER_TLS_SSLMODE`.
+- With `verify-full`, the host in `[databases]` must match the certificate, so use the RDS endpoint name rather than an IP address or a custom CNAME.
+- The download needs outbound access to the URL when the container starts.
+
 ## Reducing load on the backend server
 
 Postgres memory use is driven mainly by the number of server connections, so the useful options are those that cap or recycle them:
