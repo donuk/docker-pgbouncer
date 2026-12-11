@@ -8,6 +8,12 @@ set -e
 echo "listen_addr=${LISTEN_ADDR:-0.0.0.0}" >> "$ENTRYPOINT_OVERRIDES"
 echo "listen_port=${LISTEN_PORT:-6432}" >> "$ENTRYPOINT_OVERRIDES"
 
+# No pidfile by default. pgbouncer runs as PID 1 in the container, so a pidfile
+# left behind by an unclean shutdown makes the next start think that PID is
+# still alive - it is the new entrypoint itself. Set PGBOUNCER_PIDFILE if you
+# need one.
+echo "pidfile=${PGBOUNCER_PIDFILE:-}" >> "$ENTRYPOINT_OVERRIDES"
+
 env | while IFS= read -r entry; do
     name="${entry%%=*}"
     value="${entry#*=}"

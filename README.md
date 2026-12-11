@@ -8,6 +8,7 @@ A container for running PgBouncer, aimed at allowing full configuration via envi
 
 - **PGBOUNCER_&lt;OPTION&gt;**: Any `[pgbouncer]` option can be set by upper-casing its name and prefixing it with `PGBOUNCER_`. For example `PGBOUNCER_POOL_MODE=transaction` sets `pool_mode = transaction`.
 - **LISTEN_ADDR** / **LISTEN_PORT**: Shorthand for `listen_addr` and `listen_port`, defaulting to `0.0.0.0` and `6432`. `PGBOUNCER_LISTEN_ADDR` / `PGBOUNCER_LISTEN_PORT` take precedence if both are set.
+- **No pidfile by default**: `pidfile` is empty unless you set `PGBOUNCER_PIDFILE`, so a pidfile left behind by an unclean shutdown cannot block the next start.
 - On container startup, the entrypoint script rewrites `pgbouncer.ini` so these values match the environment. Environment variables win over any existing definition of the same option in the file.
 
 ## Usage
@@ -25,11 +26,25 @@ docker run -e LISTEN_ADDR=0.0.0.0 -e LISTEN_PORT=6543 \
 
 - `LISTEN_ADDR` (optional): The bind address for PgBouncer (`listen_addr`). Default: `0.0.0.0`.
 - `LISTEN_PORT` (optional): The port for PgBouncer (`listen_port`). Default: `6432`.
+- `PGBOUNCER_PIDFILE` (optional): Set this to make PgBouncer write a PID file. Default: empty (no PID file).
 - `PGBOUNCER_<OPTION>` (optional): Any other `[pgbouncer]` option, e.g. `PGBOUNCER_MAX_CLIENT_CONN=500`. See the [PgBouncer config reference](https://www.pgbouncer.org/config.html) for the available options.
 
 The names `PGBOUNCER_PORT`, `PGBOUNCER_PORT_*`, `PGBOUNCER_SERVICE_HOST` and `PGBOUNCER_SERVICE_PORT*` are ignored, because Kubernetes injects them for a Service called `pgbouncer`. Use `LISTEN_PORT` or `PGBOUNCER_LISTEN_PORT` to set the port.
 
 The upstream image's own `AUTH_TYPE` variable still works. `PGBOUNCER_AUTH_TYPE` overrides it if both are set.
+
+## Stopping and restarts
+
+Docker stops a container with `SIGTERM` and, after its grace period (10 seconds by default), sends `SIGKILL`. PgBouncer waits for connected clients to disconnect on `SIGTERM`, so a busy pooler can exceed the default and be killed without cleaning up. Set a longer grace period in your Compose file or orchestrator:
+
+```yaml
+services:
+  pgbouncer:
+    image: donuk/pgbouncer
+    stop_grace_period: 30s
+```
+
+A pidfile is not needed in a container, and this image leaves `pidfile` empty by default. If you enable one, put it on a tmpfs or remove it before restarting. A pidfile left behind by a `SIGKILL`ed container records PID 1; after the restart PID 1 is the new entrypoint, so PgBouncer reports `FATAL pidfile '...' exists, another instance running?` and refuses to start. `PGBOUNCER_SERVER_FAST_CLOSE=1` can also help PgBouncer release idle server connections promptly during shutdown.
 
 ## TLS to the backend (e.g. RDS)
 
@@ -151,7 +166,7 @@ On startup `/entrypoint-wrapper.sh` runs the upstream entrypoint, then each exec
 
 | Script | What it does |
 |---|---|
-| `10-env-options.sh` | Collects `LISTEN_ADDR`, `LISTEN_PORT` and every `PGBOUNCER_<OPTION>` variable. Option names are lower-cased. |
+| `10-env-options.sh` | Collects `LISTEN_ADDR`, `LISTEN_PORT`, the default empty `pidfile`, and every `PGBOUNCER_<OPTION>` variable. Option names are lower-cased. |
 | `20-tls.sh` | Builds the CA bundles and client certificate and key from the `*_TLS_*` variables, sets the matching `*_tls_*_file` options, and logs warnings about likely misconfiguration. |
 | `90-apply-overrides.sh` | Removes any existing definition of the collected options from the `[pgbouncer]` section of `/etc/pgbouncer/pgbouncer.ini` and inserts the new values directly under it, adding the section if it is missing. |
 | `99-print-config.sh` | Prints the resulting configuration, without blank lines and comments. |
